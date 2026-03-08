@@ -1,0 +1,508 @@
+<script>
+    // Récupération des éléments du DOM
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const levelEl = document.getElementById('level');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const newLevelBtn = document.getElementById('newLevel');
+    const restartBtn = document.getElementById('restart');
+
+    // Variables du jeu
+    let level = 1;
+    let score = 0;
+    let lives = 3;
+    let isGameOver = false;
+    let isGameWin = false;
+    let frameCounter = 0;
+    
+    // Position initiale du joueur
+    const player = {
+        x: 50,
+        y: 300,
+        width: 30,
+        height: 40,
+        speed: 4,
+        velocityX: 0,
+        velocityY: 0,
+        jumping: false,
+        grounded: false,
+    };
+    
+    // Configurations du jeu
+    const gameConfig = {
+        gravity: 0.4,
+        jumpStrength: -10
+    };
+
+    // Éléments du jeu
+    let platforms = [];
+    let coins = [];
+    let enemies = [];
+    let goal = null;
+    let background = [];
+    
+    // Clés du clavier
+    const keys = {
+        left: false,
+        right: false,
+        up: false
+    };
+    
+    // Écouteurs d'événements
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') keys.left = true;
+        if (e.key === 'ArrowRight') keys.right = true;
+        if (e.key === ' ' || e.key === 'ArrowUp') keys.up = true;
+    });
+    
+    document.addEventListener('keyup', (e) => {
+        if (e.key === 'ArrowLeft') keys.left = false;
+        if (e.key === 'ArrowRight') keys.right = false;
+        if (e.key === ' ' || e.key === 'ArrowUp') keys.up = false;
+    });
+    
+    newLevelBtn.addEventListener('click', generateLevel);
+    restartBtn.addEventListener('click', restartGame);
+    
+    // Générer le niveau initial
+    generateLevel();
+    
+    // Fonction principale pour générer un niveau aléatoire
+    function generateLevel() {
+        // Initialiser les variables
+        platforms = [];
+        coins = [];
+        enemies = [];
+        background = [];
+        goal = null;
+        
+        isGameWin = false;
+        
+        // Réinitialiser la position du joueur
+        player.x = 50;
+        player.y = 300;
+        player.velocityX = 0;
+        player.velocityY = 0;
+        player.jumping = false;
+        
+        // Créer le sol de base
+        platforms.push({
+            x: 0,
+            y: canvas.height - 20,
+            width: canvas.width,
+            height: 20,
+            color: '#2ecc71'
+        });
+        
+        // Générer les plateformes aléatoires
+        const platformCount = 10 + Math.floor(level / 2);
+        
+        for (let i = 0; i < platformCount; i++) {
+            const width = 50 + Math.random() * 100;
+            const x = 100 + Math.random() * (canvas.width - 200);
+            const y = 100 + Math.random() * (canvas.height - 200);
+            
+            platforms.push({
+                x: x,
+                y: y,
+                width: width,
+                height: 15,
+                color: i % 2 === 0 ? '#8B4513' : '#7b3f00'
+            });
+        }
+        
+        // Générer des pièces sur les plateformes
+        const coinCount = 10 + level;
+        
+        for (let i = 0; i < coinCount; i++) {
+            const platform = platforms[Math.floor(Math.random() * platforms.length)];
+            coins.push({
+                x: platform.x + Math.random() * platform.width,
+                y: platform.y - 25,
+                radius: 10,
+                color: '#f1c40f',
+                collected: false
+            });
+        }
+        
+        // Générer des ennemis
+        const enemyCount = 3 + Math.floor(level / 3);
+        
+        for (let i = 0; i < enemyCount; i++) {
+            const platform = platforms[1 + Math.floor(Math.random() * (platforms.length - 1))];
+            enemies.push({
+                x: platform.x,
+                y: platform.y - 25,
+                width: 30,
+                height: 25,
+                color: '#e74c3c',
+                direction: Math.random() > 0.5 ? 1 : -1,
+                speed: 2 + Math.random() * 1
+            });
+        }
+        
+        // Créer l'objectif (drapeau)
+        goal = {
+            x: canvas.width - 60,
+            y: canvas.height - 70,
+            width: 40,
+            height: 70
+        };
+        
+        // Générer des nuages pour l'arrière-plan
+        const cloudCount = 8;
+        for (let i = 0; i < cloudCount; i++) {
+            background.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * 100,
+                width: 60 + Math.random() * 60,
+                opacity: 0.2 + Math.random() * 0.4
+            });
+        }
+    }
+    
+    // Gestion du mouvement des ennemis
+    function updateEnemies() {
+        enemies.forEach(enemy => {
+            enemy.x += enemy.speed * enemy.direction;
+            
+            // Vérifier si l'ennemi doit changer de direction
+            if (Math.random() < 0.01) {
+                enemy.direction *= -1;
+            }
+            
+            // Garder les ennemis dans les limites de l'écran
+            if (enemy.x < 20) enemy.direction = 1;
+            if (enemy.x > canvas.width - enemy.width - 20) enemy.direction = -1;
+        });
+    }
+    
+    // Collision entre deux rectangles
+    function collision(obj1, obj2) {
+        return obj1.x < obj2.x + obj2.width &&
+               obj1.x + obj1.width > obj2.x &&
+               obj1.y < obj2.y + obj2.height &&
+               obj1.y + obj1.height > obj2.y;
+    }
+    
+    // Collision entre un rectangle et un cercle
+    function collisionRectCircle(rect, circle) {
+        const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+        const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+        
+        const distanceX = circle.x - closestX;
+        const distanceY = circle.y - closestY;
+        
+        return Math.hypot(distanceX, distanceY) < circle.radius;
+    }
+    
+    // Collision pieds du joueur avec une plateforme
+    function isPlayerGrounded(platform) {
+        return player.x + player.width > platform.x &&
+               player.x < platform.x + platform.width &&
+               Math.abs((player.y + player.height) - platform.y) <= player.velocityY;
+    }
+    
+    // Gestion de la collision avec les plateformes
+    function collidePlatforms() {
+        player.grounded = false;
+        
+        platforms.forEach(platform => {
+            // Détection de collision avec le bas du joueur
+            if (isPlayerGrounded(platform)) {
+                player.y = platform.y - player.height;
+                player.grounded = true;
+                player.jumping = false;
+                player.velocityY = 0;
+            }
+            
+            // Collision latérale avec une plateforme
+            if (collision(player, platform)) {
+                // Empêcher le joueur de traverser la plateforme sur les côtés
+                if (player.velocityX > 0) {
+                    player.x = platform.x - player.width;
+                } else if (player.velocityX < 0) {
+                    player.x = platform.x + platform.width;
+                }
+            }
+        });
+    }
+    
+    // Gestion de la collision avec les pièces
+    function collideCoins() {
+        coins.forEach(coin => {
+            if (!coin.collected && collisionRectCircle(player, coin)) {
+                coin.collected = true;
+                score += 10;
+                scoreEl.textContent = score;
+            }
+        });
+    }
+    
+    // Gestion de la collision avec les ennemis
+    function collideEnemies() {
+        enemies.forEach(enemy => {
+            if (collision(player, enemy)) {
+                // Si le joueur tombe sur l'ennemi
+                if (player.y + player.height < enemy.y + enemy.height / 2 && 
+                    player.velocityY > 0) {
+                    enemies.splice(enemies.indexOf(enemy), 1);
+                    player.velocityY = gameConfig.jumpStrength * 0.7;
+                    score += 20;
+                    scoreEl.textContent = score;
+                } else {
+                    // Le joueur est touché
+                    lives--;
+                    livesEl.textContent = lives;
+                    
+                    if (lives <= 0) {
+                        gameOver();
+                    } else {
+                        // Réinitialiser le joueur
+                        player.x = 50;
+                        player.y = 300;
+                        player.velocityY = 0;
+                    }
+                }
+            }
+        });
+    }
+    
+    // Vérification si le joueur a atteint le drapeau
+    function checkGoal() {
+        if (goal && collision(player, goal)) {
+            // Féliciter le joueur
+            level++;
+            levelEl.textContent = level;
+            score += level * 50;
+            scoreEl.textContent = score;
+            
+            // Générer un nouveau niveau après un court délai
+            setTimeout(() => {
+                isGameWin = true;
+                setTimeout(() => generateLevel(), 1000);
+            }, 500);
+        }
+    }
+    
+    // Fonction de défaite
+    function gameOver() {
+        isGameOver = true;
+    }
+    
+    // Recommencer le jeu
+    function restartGame() {
+        level = 1;
+        score = 0;
+        lives = 3;
+        isGameOver = false;
+        
+        levelEl.textContent = level;
+        scoreEl.textContent = score;
+        livesEl.textContent = lives;
+        
+        generateLevel();
+    }
+    
+    // Fonction de dessin de nuages
+    function drawBackground() {
+        background.forEach(cloud => {
+            ctx.fillStyle = `rgba(255, 255, 255, ${cloud.opacity})`;
+            ctx.beginPath();
+            ctx.arc(cloud.x, cloud.y, cloud.width / 4, 0, Math.PI * 2);
+            ctx.arc(cloud.x + cloud.width / 3, cloud.y - cloud.width / 10, cloud.width / 6, 0, Math.PI * 2);
+            ctx.arc(cloud.x - cloud.width / 3, cloud.y - cloud.width / 8, cloud.width / 4, 0, Math.PI * 2);
+            ctx.arc(cloud.x + cloud.width * 0.3, cloud.y, cloud.width / 5, 0, Math.PI * 2);
+            ctx.fill();
+        });
+    }
+    
+    // Fonction de dessin des éléments du jeu
+    function draw() {
+        // Effacer le canvas
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // Dessiner le fond
+        drawBackground();
+        
+        // Dessiner les plateformes
+        platforms.forEach(platform => {
+            ctx.fillStyle = platform.color;
+            ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+            
+            // Ajouter une texture
+            ctx.fillStyle = '#00000033';
+            for(let i = 0; i < platform.width; i += 8) {
+                ctx.fillRect(platform.x + i, platform.y, 4, platform.height);
+            }
+        });
+        
+        // Dessiner les pièces
+        coins.forEach(coin => {
+            if (!coin.collected) {
+                ctx.fillStyle = coin.color;
+                ctx.beginPath();
+                ctx.arc(coin.x, coin.y, coin.radius, 0, Math.PI * 2);
+                ctx.fill();
+                
+                ctx.strokeStyle = '#d4b20a';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                
+                // Ajoutez un reflet
+                ctx.fillStyle = '#ffffaa';
+                ctx.beginPath();
+                ctx.arc(coin.x - 3, coin.y - 3, coin.radius * 0.4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        });
+        
+        // Dessiner les ennemis
+        enemies.forEach(enemy => {
+            ctx.fillStyle = enemy.color;
+            ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+            
+            // Dessiner les yeux
+            ctx.fillStyle = "white";
+            ctx.beginPath();
+            ctx.arc(
+                enemy.direction > 0 ? enemy.x + enemy.width * 0.8 : enemy.x + enemy.width * 0.2, 
+                enemy.y + enemy.height * 0.4, 
+                3, 
+                0, 
+                Math.PI * 2
+            );
+            ctx.arc(
+                enemy.direction > 0 ? enemy.x + enemy.width * 0.5 : enemy.x + enemy.width * 0.5, 
+                enemy.y + enemy.height * 0.4, 
+                3, 
+                0, 
+                Math.PI * 2
+            );
+            ctx.fill();
+            
+            ctx.fillStyle = "black";
+            ctx.beginPath();
+            ctx.arc(
+                enemy.direction > 0 ? enemy.x + enemy.width * 0.8 : enemy.x + enemy.width * 0.2, 
+                enemy.y + enemy.height * 0.4, 
+                1.5, 
+                0, 
+                Math.PI * 2
+            );
+            ctx.arc(
+                enemy.direction > 0 ? enemy.x + enemy.width * 0.5 : enemy.x + enemy.width * 0.5, 
+                enemy.y + enemy.height * 0.4, 
+                1.5, 
+                0, 
+                Math.PI * 2
+            );
+            ctx.fill();
+        });
+        
+        // Dessiner le drapeau/objectif
+        if (goal) {
+            // Dessiner la base
+            ctx.fillStyle = '#7f8c8d';
+            ctx.fillRect(goal.x - 3, goal.y, 6, 70);
+            
+            // Dessiner le drapeau
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath();
+            ctx.moveTo(goal.x, goal.y + 30);
+            ctx.lineTo(goal.x, goal.y + 5);
+            ctx.lineTo(goal.x + goal.width * 0.7, goal.y + goal.height * 0.1);
+            ctx.closePath();
+            ctx.fill();
+        }
+        
+        // Dessiner le joueur
+        ctx.fillStyle = '#3498db';
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+        
+        // Ajouter une texture au joueur
+        ctx.fillStyle = '#2980b9';
+        
+        // Corps
+        ctx.fillRect(player.x, player.y + 5, player.width, player.height - 20);
+        
+        // Tête
+        ctx.beginPath();
+        ctx.ellipse(player.x + player.width/2, player.y - 3, 8, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Jambes
+        ctx.fillRect(player.x + 5, player.y + player.height - 15, 8, 10);
+        ctx.fillRect(player.x + player.width - 13, player.y + player.height - 15, 8, 10);
+        
+        // Affichage game over
+        if (isGameOver) {
+            ctx.fillStyle = "#c0392b";
+            ctx.font = "bold 60px Arial";
+            ctx.textAlign = "center";
+            ctx.fillText("GAME OVER", canvas.width / 2, canvas.height / 2);
+            ctx.font = "30px Arial";
+            ctx.fillText(`Score: ${score}`, canvas.width / 2, canvas.height / 2 + 50);
+            ctx.font = "25px Arial";
+            ctx.fillText("Cliquez sur 'Recommencer'", canvas.width / 2, canvas.height / 2 + 100);
+        }
+        
+        // Affichage victoire (momentané)
+        if (isGameWin) {
+            ctx.fillStyle = "#2ecc71";
+            ctx.font = "60px Arial";
+            ctx.fillText("Bravo!", canvas.width / 2, canvas.height / 2);
+        }
+    }
+    
+    // Fonction de mise à jour de la physique et de la logique
+    function update() {
+        // Mouvement gauche
+        if (keys.left) {
+            player.velocityX = -player.speed;
+        } else if (keys.right) { // Mouvement droite
+            player.velocityX = player.speed;
+        } else { // Aucun mouvement horizontal
+            player.velocityX = 0;
+        }
+        
+        // Saut
+        if (keys.up && player.grounded) {
+            player.velocityY = gameConfig.jumpStrength;
+            player.grounded = false;
+            player.jumping = true;
+        }
+        
+        // Appliquer la gravité
+        player.velocityY += gameConfig.gravity;
+        player.y += player.velocityY;
+        player.x += player.velocityX;
+        
+        // Limites horizontales (empêcher le joueur de sortir de l'écran)
+        if (player.x < 0) player.x = 0;
+        if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+        
+        // Gestion des collisions
+        collidePlatforms();
+        collideCoins();
+        collideEnemies();
+        checkGoal();
+        
+        // Mettre à jour les ennemis
+        updateEnemies();
+    }
+    
+    // Boucle de jeu
+    function gameLoop() {
+        if (!isGameOver) {
+            update();
+            draw();
+            frameCounter++;
+            requestAnimationFrame(gameLoop);
+        }
+    }
+    
+    // Démarrer le jeu
+    gameLoop();
+</script>
